@@ -1,6 +1,6 @@
 """Reconstrução dos eventos de queda (C08), indicadores (C09) e quedas em massa (C10).
 
-Uso: python analise/eventos.py [--intervalo 300]
+Uso: python analise/eventos.py [--intervalo 300] [--serie N]
 Entrada: dados/bruto/ (varreduras e ciclos) e dados/tratado/cadastro_pontos.csv
 Saída (dados/tratado/, fora do Git):
     eventos.csv              um evento por linha (uso interno: tem a chave do ponto)
@@ -80,14 +80,16 @@ def agrupar_massa(ev, janela_min=10, minimo=3, nivel="porta"):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--intervalo", type=int, default=300); a = ap.parse_args()
+    ap.add_argument("--intervalo", type=int, default=300)
+    ap.add_argument("--serie", type=int, default=0, help="força a série pela fase (ex.: 2 na cópia de 28 a 31/10)")
+    a = ap.parse_args()
     bruto = BASE / "dados" / "bruto"
     c = pd.concat([pd.read_csv(f) for f in sorted(bruto.glob("ciclos_*.csv"))], ignore_index=True)
     c["inicio"] = pd.to_datetime(c["inicio"]); c = c.sort_values("inicio").reset_index(drop=True)
     import importlib.util, sys
     spec = importlib.util.spec_from_file_location("vc", BASE / "analise" / "verificar_coleta.py")
     vc = importlib.util.module_from_spec(spec); spec.loader.exec_module(vc)
-    c["principal"] = vc.serie_principal(c, a.intervalo)
+    c["principal"] = (vc.separar_series(c, a.intervalo) == a.serie) if a.serie else vc.serie_principal(c, a.intervalo)
     validos = c[c.principal & (c.responderam > 0)]                     # ciclo inválido vira sem_coleta
     v = pd.concat([pd.read_csv(f, usecols=["data_hora", "ciclo_id", "chave", "status"])
                    for f in sorted(bruto.glob("varredura_*.csv"))], ignore_index=True)
