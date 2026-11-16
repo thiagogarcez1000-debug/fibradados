@@ -34,10 +34,36 @@ def separar_series(c, intervalo):
     return pd.Series(rotulo, index=c.index)
 
 
+def serie_principal(c, intervalo):
+    """Marca a série principal (revisão de 15/11/2026). Só o trecho com coletores simultâneos é separado
+    pela fase; nele, a principal é a série cuja fase continua depois do fim da sobreposição (o processo
+    que continuou ativo). Fora desse trecho, todos os ciclos são da principal, mesmo que a fase mude
+    depois de um reinício do servidor. Devolve uma série booleana."""
+    c = c.sort_values("inicio")
+    dif = c["inicio"].diff().dt.total_seconds()
+    sob = dif < 0.5 * intervalo
+    if not sob.any():
+        return pd.Series(True, index=c.index)
+    ultimo = c.loc[sob[sob].index[-1], "inicio"]
+    trecho = c[c["inicio"] <= ultimo]
+    rot = separar_series(trecho, intervalo)
+    depois = c[c["inicio"] > ultimo]
+    if len(depois):
+        seg = lambda t: (t.hour * 3600 + t.minute * 60 + t.second) % intervalo
+        f = seg(depois["inicio"].iloc[0])
+        fases = {g: seg(trecho.loc[rot == g, "inicio"].iloc[0]) for g in rot.unique()}
+        alvo = min(fases, key=lambda g: min(abs(fases[g] - f), intervalo - abs(fases[g] - f)))
+    else:
+        alvo = rot.value_counts().index[0]
+    out = pd.Series(True, index=c.index)
+    out.loc[trecho.index] = rot == alvo
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--intervalo", type=int, default=300)
     ap.add_argument("--bruto", default=str(BASE / "dados" / "bruto"))
-    ap.add_argument("--serie", type=int, default=0, help="série principal (1, 2...); 0 = a mais longa")
+    ap.add_argument("--serie", type=int, default=0, help="série principal pela fase (1, 2...); 0 = a que continua ativa (padrão desde 15/11)")
     a = ap.parse_args()
     bruto = Path(a.bruto)
     c = pd.concat([pd.read_csv(f) for f in sorted(bruto.glob("ciclos_*.csv"))], ignore_index=True)
@@ -46,9 +72,12 @@ def main():
     c = c.sort_values("inicio").reset_index(drop=True)
 
     sobrepostos = int((c["inicio"].diff().dt.total_seconds() < 0.5 * a.intervalo).sum())
-    c["serie"] = separar_series(c, a.intervalo) if sobrepostos else 1
+    if a.serie:                                   # modo antigo (31/10): série escolhida pela fase
+        c["serie"] = separar_series(c, a.intervalo) if sobrepostos else 1
+    else:                                         # 15/11: série que continua ativa, sem quebrar após reinícios
+        c["serie"] = serie_principal(c, a.intervalo).map({True: 1, False: 2})
     tam = c.groupby("serie")["inicio"].agg(["size", "min"]).sort_values(["size", "min"], ascending=[False, True])
-    principal = a.serie if a.serie in tam.index else tam.index[0]
+    principal = a.serie if a.serie in tam.index else 1 if not a.serie else tam.index[0]
 
     # conferência entre séries simultâneas: diferença de pontos que responderam em ciclos próximos
     concord = ""
