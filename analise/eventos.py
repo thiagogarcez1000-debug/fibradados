@@ -131,7 +131,14 @@ def main():
         x = agg(ativos if por == "tipo" else ativos[ativos.apto_indicador_olt == True], por)
         x.insert(0, "dimensao", por); x = x.rename(columns={por: "valor"}); out.append(x)
     pd.concat(out).to_csv(TRAT / "indicadores_agregados.csv", index=False)
-    grupos = pd.DataFrame(agrupar_massa(ev) + [g for g in agrupar_massa(ev, nivel="olt") if g["portas"] > 1]) if len(ev) else pd.DataFrame()
+    # Sprint 04: quedas com início não observado (já estavam fora no 1º ciclo) não formam grupo
+    evg = ev[~ev.marca.fillna("").str.contains("inicio_nao")] if len(ev) else ev
+    grupos = pd.DataFrame(agrupar_massa(evg) + [g for g in agrupar_massa(evg, nivel="olt") if g["portas"] > 1]) if len(evg) else pd.DataFrame()
+    if len(grupos):
+        # alerta: grupo que começa até 30 min depois de um ciclo inválido (falha do lado do coletor) pode ser efeito dela
+        inval = c[c.principal & (c.responderam == 0)]["inicio"]
+        grupos["perto_de_ciclo_invalido"] = grupos["inicio"].apply(
+            lambda t: bool(((t - inval) >= pd.Timedelta(0)).any() and ((t - inval)[(t - inval) >= pd.Timedelta(0)].min() <= pd.Timedelta(minutes=30))))
     grupos.to_csv(TRAT / "grupos_massa.csv", index=False)
     if len(ev):
         ev.groupby(ev["inicio"].dt.hour).size().rename("quedas").to_csv(TRAT / "quedas_por_hora.csv")
